@@ -279,6 +279,7 @@
               <h2 class="batch-title-lg" id="batch-current-name">My Batch</h2>
               <p class="batch-tagline-sm" id="batch-current-tagline">Select a subject to start learning</p>
             </div>
+            <div id="batch-access-bar" style="margin-top:10px;"></div>
             <select class="glass-select" id="batch-switcher-select" aria-label="Switch Batch"></select>
           </div>
 
@@ -553,6 +554,62 @@
           </div>
           <button type="submit" class="btn btn-primary btn-block"><i class="fa-solid fa-unlock-keyhole"></i> Unlock Admin Panel</button>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== UPI BATCH PURCHASE MODAL ==================== -->
+  <div id="buy-batch-modal" class="glass-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="buy-modal-title">
+    <div class="glass-modal" style="max-width:440px;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="buy-modal-title"><i class="fa-solid fa-crown" style="color:var(--brand-gold);"></i> Unlock Batch</h3>
+        <button type="button" class="btn-icon" id="close-buy-batch-modal" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="glass-card" style="padding:14px; text-align:center; margin-bottom:14px;">
+          <div class="notice-date" id="pay-batch-name">Batch Name</div>
+          <div style="display:flex; justify-content:center; align-items:baseline; gap:8px; margin:6px 0 12px;">
+            <span style="font-family:var(--font-heading); font-size:1.7rem; font-weight:800; color:var(--brand-blue);" id="pay-batch-price">₹0</span>
+            <span style="text-decoration:line-through; color:var(--text-muted); font-size:0.9rem;" id="pay-batch-mrp"></span>
+          </div>
+
+          <div id="pay-upi-configured-box">
+            <div class="upi-qr-box">
+              <img id="pay-qr-img" src="" alt="UPI QR Code" />
+            </div>
+            <div style="margin-bottom:10px;">
+              <button type="button" id="pay-upi-id-chip" class="upi-id-chip" title="Tap to copy UPI ID">
+                <i class="fa-solid fa-copy"></i> <span id="pay-upi-id-text">upi@bank</span>
+              </button>
+            </div>
+            <a id="pay-upi-app-link" href="#" class="btn btn-gold btn-block btn-sm">
+              <i class="fa-solid fa-mobile-screen-button"></i> Pay Now via UPI App (PhonePe / GPay / Paytm)
+            </a>
+          </div>
+
+          <div id="pay-upi-missing-box" class="hidden">
+            <p class="empty-state-sub">UPI payment details have not been added by the teacher yet. Please contact your coaching office via WhatsApp.</p>
+          </div>
+        </div>
+
+        <form id="submit-payment-form">
+          <div class="form-group">
+            <label class="form-label" for="pay-utr-input"><i class="fa-solid fa-receipt"></i> Enter 12-Digit UTR / Transaction ID</label>
+            <input type="text" id="pay-utr-input" class="glass-input" minlength="6" maxlength="30" placeholder="e.g. 432819204812" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pay-screenshot-input"><i class="fa-solid fa-image"></i> Payment Screenshot (Optional)</label>
+            <input type="file" id="pay-screenshot-input" accept="image/*" class="glass-input" style="padding:9px;" />
+            <div id="pay-ss-preview-wrap" class="hidden" style="margin-top:8px; text-align:center;">
+              <img id="pay-ss-preview" src="" alt="Screenshot Preview" style="max-height:130px; border-radius:12px; border:1px solid var(--glass-border);" />
+            </div>
+          </div>
+          <button type="submit" id="pay-submit-btn" class="btn btn-primary btn-block">
+            <i class="fa-solid fa-check-circle"></i> Submit Payment for Approval
+          </button>
+        </form>
+
+        <div id="pay-history-box" style="margin-top:12px;"></div>
       </div>
     </div>
   </div>

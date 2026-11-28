@@ -126,6 +126,7 @@
         <!-- Horizontally Scrollable 7-Tab Admin Bar -->
         <div class="admin-tabs-scroll" role="tablist" aria-label="Admin Sections">
           <button type="button" class="admin-tab-pill active" data-admin-tab="live"><i class="fa-solid fa-tower-broadcast"></i> Go Live</button>
+          <button type="button" class="admin-tab-pill" data-admin-tab="payments"><i class="fa-solid fa-indian-rupee-sign"></i> Payments <span id="pending-pay-badge" class="pending-count-dot hidden">0</span></button>
           <button type="button" class="admin-tab-pill" data-admin-tab="lectures"><i class="fa-solid fa-circle-play"></i> Lectures</button>
           <button type="button" class="admin-tab-pill" data-admin-tab="pdfs"><i class="fa-solid fa-file-pdf"></i> PDFs</button>
           <button type="button" class="admin-tab-pill" data-admin-tab="tests"><i class="fa-solid fa-clipboard-check"></i> Tests</button>
@@ -182,6 +183,22 @@
           </div>
         </section>
 
+        <!-- ==================== TAB: UPI PAYMENTS (APPROVE / REJECT) ==================== -->
+        <section id="admin-tab-payments" class="tab-panel hidden" data-admin-panel="payments">
+          <div class="glass-card admin-card" style="padding:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+              <h3 class="section-title"><i class="fa-solid fa-indian-rupee-sign" style="color:var(--color-success);"></i> UPI Payment Requests</h3>
+              <select id="payment-status-filter" class="glass-select" style="width:auto; min-width:150px; padding:8px 34px 8px 12px;">
+                <option value="pending">Pending Only</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="all">All Requests</option>
+              </select>
+            </div>
+          </div>
+          <div id="admin-payments-list"></div>
+        </section>
+
         <!-- ==================== TAB 2: LECTURES (ADD / EDIT / DELETE) ==================== -->
         <section id="admin-tab-lectures" class="tab-panel hidden" data-admin-panel="lectures">
           <div class="glass-card admin-card">
@@ -230,6 +247,11 @@
                 <label class="form-label" for="lec-pdf-title">Class Notes PDF Title (Optional)</label>
                 <input type="text" id="lec-pdf-title" class="glass-input" placeholder="e.g. Lecture Handwritten Notes PDF" />
               </div>
+              <div class="form-group">
+                <label style="display:inline-flex; align-items:center; gap:8px; font-weight:700; font-size:0.84rem; cursor:pointer;">
+                  <input type="checkbox" id="lec-free-demo" /> Free Demo Preview (Playable without buying batch)
+                </label>
+              </div>
               <button type="submit" id="lec-submit-btn" class="btn btn-primary btn-block"><i class="fa-solid fa-cloud-arrow-up"></i> Publish Lecture</button>
             </form>
           </div>
@@ -262,6 +284,11 @@
               <div class="form-group">
                 <label class="form-label" for="note-url">Google Drive Share Link (Auto-Converts to /preview)</label>
                 <input type="url" id="note-url" class="glass-input" placeholder="Paste Google Drive link (Anyone with link)" required />
+              </div>
+              <div class="form-group">
+                <label style="display:inline-flex; align-items:center; gap:8px; font-weight:700; font-size:0.84rem; cursor:pointer;">
+                  <input type="checkbox" id="note-free-demo" /> Free Demo Preview (Viewable without buying batch)
+                </label>
               </div>
               <button type="submit" id="note-submit-btn" class="btn btn-primary btn-block"><i class="fa-solid fa-file-circle-plus"></i> Publish PDF Note</button>
             </form>
@@ -431,6 +458,23 @@
                 <label class="form-label" for="batch-subjects">Subjects (comma-separated)</label>
                 <input type="text" id="batch-subjects" class="glass-input" value="Maths, Science, Hindi, English, Social Science" required />
               </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="form-label" for="batch-is-paid">Access Type</label>
+                  <select id="batch-is-paid" class="glass-select">
+                    <option value="false">Free Batch</option>
+                    <option value="true">Paid Batch (Requires Purchase)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="batch-price">Selling Price (₹)</label>
+                  <input type="number" id="batch-price" class="glass-input" min="0" value="0" placeholder="e.g. 499" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="batch-mrp">MRP / Original Price (₹, Optional strike-through)</label>
+                <input type="number" id="batch-mrp" class="glass-input" min="0" value="0" placeholder="e.g. 999" />
+              </div>
               <button type="submit" class="btn btn-primary btn-block" id="save-batch-btn"><i class="fa-solid fa-floppy-disk"></i> Save Batch</button>
             </form>
           </div>
@@ -502,6 +546,24 @@
                 <label class="form-label" for="set-hero-subtitle">Home Hero Banner Subtitle</label>
                 <input type="text" id="set-hero-subtitle" class="glass-input" placeholder="Complete NCERT + PYQs + Weekly MCQ Tests" />
               </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label class="form-label" for="set-upi-id"><i class="fa-solid fa-indian-rupee-sign"></i> Teacher UPI ID</label>
+                  <input type="text" id="set-upi-id" class="glass-input" placeholder="e.g. uttamsir@ybl" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="set-upi-name">UPI Payee Name</label>
+                  <input type="text" id="set-upi-name" class="glass-input" placeholder="e.g. Expert Study" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="set-upi-qr-file">Upload Custom UPI QR Image (Optional — Auto-generated from UPI ID if blank)</label>
+                <input type="file" id="set-upi-qr-file" accept="image/*" class="glass-input" style="padding:9px;" />
+                <div id="set-upi-qr-preview-wrap" class="hidden" style="margin-top:8px; display:flex; align-items:center; gap:10px;">
+                  <img id="set-upi-qr-preview" src="" alt="UPI QR" style="width:76px; height:76px; object-fit:contain; border-radius:10px; background:#fff; padding:4px; border:1px solid var(--glass-border);" />
+                  <button type="button" id="clear-upi-qr-btn" class="btn btn-danger-soft btn-xs">Remove QR</button>
+                </div>
+              </div>
               <button type="submit" class="btn btn-primary btn-block"><i class="fa-solid fa-floppy-disk"></i> Save All Settings</button>
             </form>
           </div>
@@ -560,6 +622,35 @@
           </div>
           <button type="submit" id="reset-pw-submit-btn" class="btn btn-primary btn-block"><i class="fa-solid fa-floppy-disk"></i> Save New Password</button>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- OFFLINE CASH MANUAL BATCH UNLOCK MODAL -->
+  <div id="admin-manage-batches-modal" class="glass-modal-backdrop" role="dialog" aria-modal="true">
+    <div class="glass-modal" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-unlock-keyhole" style="color:var(--color-success);"></i> Manage Paid Batches</h3>
+        <button type="button" class="btn-icon" id="close-manage-batches-modal" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body">
+        <p class="empty-state-sub" id="manage-batches-student-label" style="margin-bottom:12px;">Tick batches to unlock (for offline cash fees or manual access).</p>
+        <input type="hidden" id="manage-batches-phone" value="" />
+        <div id="manage-batches-checkboxes" style="margin-bottom:14px;"></div>
+        <button type="button" id="save-manage-batches-btn" class="btn btn-primary btn-block"><i class="fa-solid fa-floppy-disk"></i> Save Batch Access</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PAYMENT SCREENSHOT PREVIEW MODAL -->
+  <div id="admin-screenshot-modal" class="glass-modal-backdrop" role="dialog" aria-modal="true">
+    <div class="glass-modal" style="max-width:440px;">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-image" style="color:var(--brand-blue);"></i> Payment Screenshot</h3>
+        <button type="button" class="btn-icon" id="close-screenshot-modal" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body" style="text-align:center;">
+        <img id="admin-screenshot-img" src="" alt="Payment Screenshot" style="max-width:100%; max-height:70dvh; border-radius:14px;" />
       </div>
     </div>
   </div>

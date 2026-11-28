@@ -87,6 +87,10 @@ service cloud.firestore {
     match /liveChat/{msgId} {
       allow read, write: if true;
     }
+    // Batch Purchase UPI Payment Requests
+    match /paymentRequests/{reqId} {
+      allow read, write: if true;
+    }
   }
 }
 ```

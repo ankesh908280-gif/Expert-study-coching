@@ -1,5 +1,5 @@
 // Expert Study — PWA Service Worker (v4 — Network-First Freshness for HTML/CSS/JS)
-const CACHE_NAME = "expert-study-v4";
+const CACHE_NAME = "expert-study-v5";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
