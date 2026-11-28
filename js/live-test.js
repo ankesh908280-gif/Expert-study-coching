@@ -214,9 +214,9 @@ function renderTestsView() {
                   ${prevAttempt ? `<span class="pill-badge pill-success" style="padding:2px 7px; font-size:0.66rem;">Last: ${prevAttempt.percentage}%</span>` : ""}
                 </div>
               </div>
-              <button type="button" class="btn ${prevAttempt ? "btn-glass" : "btn-primary"} btn-sm" data-start-test="${escapeHtml(t.id)}">
-                ${prevAttempt ? "Retake" : "Start"}
-              </button>
+              ${window.ExpertStudyApp?.hasBatchAccess(t.batchId) === false
+                ? `<button type="button" class="btn btn-gold btn-sm" data-unlock-batch="${escapeHtml(t.batchId)}"><i class="fa-solid fa-lock"></i> Unlock</button>`
+                : `<button type="button" class="btn ${prevAttempt ? "btn-glass" : "btn-primary"} btn-sm" data-start-test="${escapeHtml(t.id)}">${prevAttempt ? "Retake" : "Start"}</button>`}
             </article>`;
         })
         .join("")}</div>`;
@@ -301,6 +301,12 @@ function renderTestsView() {
     btn.addEventListener("click", () => {
       const test = ltState.tests.find((t) => t.id === btn.getAttribute("data-start-test"));
       if (test) startExamArena(test);
+    });
+  });
+
+  container.querySelectorAll("[data-unlock-batch]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      window.ExpertStudyApp?.openBuyBatchModal?.(btn.getAttribute("data-unlock-batch"));
     });
   });
 }

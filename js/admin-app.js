@@ -12,6 +12,7 @@ import {
   orderBy,
   query,
   limitToLast,
+  arrayUnion,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
@@ -22,7 +23,9 @@ import {
   escapeHtml,
   safeStorage,
   hashSecret,
-  verifySecret
+  verifySecret,
+  compressRectImageToDataUrl,
+  copyTextSafe
 } from "./utils.js";
 
 const ADMIN_AUTH_KEY = "expert_study_admin_auth";
@@ -38,6 +41,9 @@ const adminState = {
     defaultTeacherName: "Uttam Sir",
     autoApproveStudents: true,
     lockStudentBatch: false,
+    upiId: "",
+    upiName: "Expert Study",
+    upiQrDataUrl: "",
     heroBanner: { title: "Board Topper Batch 2026", subtitle: "Complete NCERT + PYQs + Weekly MCQ Tests", imageUrl: "" },
     liveClass: { isLive: false, title: "", batchId: "all", youtubeUrl: "" }
   },
@@ -48,6 +54,8 @@ const adminState = {
   tests: [],
   testResults: [],
   students: [],
+  payments: [],
+  draftUpiQr: "",
   draftQuestions: [],
   pendingDelete: null
 };
@@ -208,6 +216,16 @@ function renderConfigControls() {
   }
   document.getElementById("set-hero-title").value = cfg.heroBanner?.title || "Board Topper Batch 2026";
   document.getElementById("set-hero-subtitle").value = cfg.heroBanner?.subtitle || "Complete NCERT + PYQs + Weekly MCQ Tests";
+  document.getElementById("set-upi-id").value = cfg.upiId || "";
+  document.getElementById("set-upi-name").value = cfg.upiName || cfg.appName || "Expert Study";
+  adminState.draftUpiQr = cfg.upiQrDataUrl || "";
+  const qrWrap = document.getElementById("set-upi-qr-preview-wrap");
+  if (adminState.draftUpiQr) {
+    document.getElementById("set-upi-qr-preview").src = adminState.draftUpiQr;
+    qrWrap.classList.remove("hidden");
+  } else {
+    qrWrap.classList.add("hidden");
+  }
 }
 
 // ==================== RENDER ALL LISTS WITH EDIT + DELETE ====================
@@ -232,6 +250,7 @@ function renderLecturesList() {
             <span>${escapeHtml(getBatchName(l.batchId))}</span>
             <span>• ${escapeHtml(l.teacher || "Uttam Sir")}</span>
             ${l.duration ? `<span>• ${escapeHtml(l.duration)}</span>` : ""}
+            ${l.isFreeDemo ? `<span class="pill-badge pill-success" style="padding:2px 7px; font-size:0.65rem;">FREE DEMO</span>` : ""}
             ${l.pdfUrl ? `<span class="pill-badge pill-gold" style="padding:2px 7px; font-size:0.65rem;"><i class="fa-solid fa-file-pdf"></i> PDF</span>` : ""}
           </div>
         </div>
@@ -257,6 +276,7 @@ function renderNotesList() {
           <div class="lecture-meta">
             <span class="pill-badge pill-gold" style="padding:2px 8px; font-size:0.68rem;">${escapeHtml(n.subject)}</span>
             <span>${escapeHtml(getBatchName(n.batchId))}</span>
+            ${n.isFreeDemo ? `<span class="pill-badge pill-success" style="padding:2px 7px; font-size:0.65rem;">FREE DEMO</span>` : ""}
           </div>
         </div>
         <div style="display:flex; gap:6px; flex-shrink:0;">
@@ -298,7 +318,7 @@ function renderBatchesList() {
     .map((b) => `
       <div class="glass-card admin-list-item">
         <div style="min-width:0;">
-          <div class="lecture-title" style="margin:0;">${escapeHtml(b.name)}</div>
+          <div class="lecture-title" style="margin:0;">${escapeHtml(b.name)} ${b.isPaid ? `<span class="pill-badge pill-gold" style="padding:2px 7px; font-size:0.66rem;">₹${Number(b.price || 0)}</span>` : `<span class="pill-badge pill-success" style="padding:2px 7px; font-size:0.66rem;">FREE</span>`}</div>
           <div class="notice-date">${escapeHtml(b.className)} • ${(b.subjects || DEFAULT_SUBJECTS).join(", ")}</div>
         </div>
         <div style="display:flex; gap:6px; flex-shrink:0;">
@@ -361,6 +381,57 @@ function renderTestsList() {
     .join("");
 }
 
+function renderPaymentsList() {
+  const el = document.getElementById("admin-payments-list");
+  const filter = document.getElementById("payment-status-filter")?.value || "pending";
+  const pendingCount = adminState.payments.filter((p) => (p.status || "pending") === "pending").length;
+  const badge = document.getElementById("pending-pay-badge");
+  if (badge) {
+    badge.textContent = String(pendingCount);
+    badge.classList.toggle("hidden", pendingCount === 0);
+  }
+
+  const list = [...adminState.payments]
+    .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+    .filter((p) => filter === "all" || (p.status || "pending") === filter);
+
+  if (!list.length) {
+    el.innerHTML = `<div class="glass-card empty-state"><p class="empty-state-title">No ${escapeHtml(filter === "all" ? "" : filter + " ")}payment requests</p></div>`;
+    return;
+  }
+
+  el.innerHTML = list
+    .map((p) => {
+      const st = p.status || "pending";
+      const cls = st === "approved" ? "pill-success" : st === "rejected" ? "pill-danger" : "pill-gold";
+      return `
+        <div class="glass-card admin-list-item" style="flex-direction:column; align-items:stretch; gap:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div style="min-width:0;">
+              <div class="lecture-title" style="margin:0;">${escapeHtml(p.studentName)} <span class="pill-badge pill-blue" style="padding:2px 8px; font-size:0.68rem;">₹${Number(p.amount || 0)}</span></div>
+              <div class="lecture-meta">
+                <span>+91 ${escapeHtml(p.studentPhone)}</span>
+                <span>• ${escapeHtml(p.batchName || getBatchName(p.batchId))}</span>
+              </div>
+              <div class="lecture-meta" style="margin-top:4px;">
+                <strong>UTR: ${escapeHtml(p.utrNumber)}</strong>
+                <button type="button" class="btn btn-glass btn-xs" style="padding:3px 8px;" data-copy-utr="${escapeHtml(p.utrNumber)}"><i class="fa-solid fa-copy"></i></button>
+                <span>• ${escapeHtml(formatDate(p.createdAt))}</span>
+              </div>
+            </div>
+            <span class="pill-badge ${cls}">${escapeHtml(st)}</span>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            ${st !== "approved" ? `<button type="button" class="btn btn-success-soft btn-xs" data-approve-pay="${escapeHtml(p.id)}" data-pay-phone="${escapeHtml(p.studentPhone)}" data-pay-batch="${escapeHtml(p.batchId)}"><i class="fa-solid fa-check"></i> Approve & Unlock</button>` : ""}
+            ${st === "pending" ? `<button type="button" class="btn btn-danger-soft btn-xs" data-reject-pay="${escapeHtml(p.id)}"><i class="fa-solid fa-xmark"></i> Reject</button>` : ""}
+            ${p.screenshotUrl ? `<button type="button" class="btn btn-glass btn-xs" data-view-ss="${escapeHtml(p.id)}"><i class="fa-solid fa-image"></i> Screenshot</button>` : ""}
+            <button type="button" class="btn btn-danger-soft btn-xs" data-del-col="paymentRequests" data-del-id="${escapeHtml(p.id)}" data-del-label="Payment UTR ${escapeHtml(p.utrNumber)}"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>`;
+    })
+    .join("");
+}
+
 function renderStudentsList() {
   const el = document.getElementById("admin-students-list");
   const term = (document.getElementById("student-search-input")?.value || "").trim().toLowerCase();
@@ -410,6 +481,16 @@ function renderStudentsList() {
               ${batchOpts(s.batchId)}
             </select>
           </div>` : ""}
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+              ${(Array.isArray(s.purchasedBatches) && s.purchasedBatches.length)
+                ? s.purchasedBatches.map((bid) => `<span class="pill-badge pill-success" style="padding:2px 8px; font-size:0.65rem;"><i class="fa-solid fa-unlock"></i> ${escapeHtml(getBatchName(bid))}</span>`).join("")
+                : `<span class="notice-date">No paid batches unlocked</span>`}
+            </div>
+            <button type="button" class="btn btn-gold btn-xs" data-manage-batches-phone="${escapeHtml(s.phone)}" data-manage-batches-name="${escapeHtml(s.name)}">
+              <i class="fa-solid fa-unlock-keyhole"></i> Unlock / Manage Batches
+            </button>
+          </div>
         </div>`;
     })
     .join("");
@@ -590,6 +671,11 @@ function startAdminListeners() {
     adminState.students = snap.docs.map((d) => ({ phone: d.id, ...d.data() }));
     renderStats();
     renderStudentsList();
+  }, onErr);
+
+  onSnapshot(collection(db, "paymentRequests"), (snap) => {
+    adminState.payments = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderPaymentsList();
   }, onErr);
 
   onSnapshot(query(collection(db, "liveChat"), orderBy("createdAt", "asc"), limitToLast(60)), (snap) => {
@@ -794,7 +880,8 @@ function bindAdminEvents() {
       duration: document.getElementById("lec-duration").value.trim(),
       youtubeUrl: document.getElementById("lec-url").value.trim(),
       pdfUrl: parsedPdf.previewUrl || "",
-      pdfTitle: pdfTitle || (parsedPdf.previewUrl ? "Class Notes PDF" : "")
+      pdfTitle: pdfTitle || (parsedPdf.previewUrl ? "Class Notes PDF" : ""),
+      isFreeDemo: document.getElementById("lec-free-demo").checked
     };
 
     if (!payload.batchId) return showToast("Create and select a batch first.", "error");
@@ -827,7 +914,8 @@ function bindAdminEvents() {
       batchId: document.getElementById("note-batch").value,
       subject: document.getElementById("note-subject").value,
       title: document.getElementById("note-title").value.trim(),
-      driveUrl: parsed.previewUrl || rawUrl
+      driveUrl: parsed.previewUrl || rawUrl,
+      isFreeDemo: document.getElementById("note-free-demo").checked
     };
 
     if (!payload.batchId) return showToast("Create and select a batch first.", "error");
@@ -896,6 +984,9 @@ function bindAdminEvents() {
       tagline,
       bannerColor,
       subjects: subjects.length ? subjects : DEFAULT_SUBJECTS,
+      isPaid: document.getElementById("batch-is-paid").value === "true",
+      price: Number(document.getElementById("batch-price").value || 0),
+      mrp: Number(document.getElementById("batch-mrp").value || 0),
       isActive: true
     };
 
@@ -991,6 +1082,50 @@ function bindAdminEvents() {
     });
   });
 
+
+  // Payments filter & UPI QR upload
+  document.getElementById("payment-status-filter").addEventListener("change", renderPaymentsList);
+  document.getElementById("set-upi-qr-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressRectImageToDataUrl(file, 280, 0.78);
+      adminState.draftUpiQr = dataUrl;
+      document.getElementById("set-upi-qr-preview").src = dataUrl;
+      document.getElementById("set-upi-qr-preview-wrap").classList.remove("hidden");
+      showToast("UPI QR ready! Tap Save All Settings.", "success");
+    } catch (err) {
+      showToast(err.message || "Could not process QR image.", "error");
+    }
+  });
+  document.getElementById("clear-upi-qr-btn").addEventListener("click", () => {
+    adminState.draftUpiQr = "";
+    document.getElementById("set-upi-qr-file").value = "";
+    document.getElementById("set-upi-qr-preview-wrap").classList.add("hidden");
+  });
+
+  // Screenshot & Offline Cash Batch Unlock Modals
+  document.getElementById("close-screenshot-modal").addEventListener("click", () => {
+    document.getElementById("admin-screenshot-modal").classList.remove("open");
+  });
+  document.getElementById("close-manage-batches-modal").addEventListener("click", () => {
+    document.getElementById("admin-manage-batches-modal").classList.remove("open");
+  });
+  document.getElementById("save-manage-batches-btn").addEventListener("click", async () => {
+    const phone = document.getElementById("manage-batches-phone").value;
+    if (!phone) return;
+    const checked = Array.from(document.querySelectorAll('#manage-batches-checkboxes input[type="checkbox"]:checked')).map((c) => c.value);
+    await withSubmitLock(document.getElementById("save-manage-batches-btn"), async () => {
+      try {
+        await updateDoc(doc(db, "students", phone), { purchasedBatches: checked });
+        document.getElementById("admin-manage-batches-modal").classList.remove("open");
+        showToast("Student batch access updated!", "success");
+      } catch (err) {
+        showToast(`Update failed: ${err.message}`, "error");
+      }
+    });
+  });
+
   // Students search/filter & batch reassignment
   document.getElementById("student-search-input").addEventListener("input", renderStudentsList);
   document.getElementById("student-status-filter").addEventListener("change", renderStudentsList);
@@ -1017,6 +1152,9 @@ function bindAdminEvents() {
       defaultTeacherName: document.getElementById("set-teacher-name").value.trim() || "Uttam Sir",
       autoApproveStudents: document.getElementById("set-auto-approve").value === "true",
       lockStudentBatch: document.getElementById("set-lock-batch").value === "true",
+      upiId: document.getElementById("set-upi-id").value.trim(),
+      upiName: document.getElementById("set-upi-name").value.trim() || "Expert Study",
+      upiQrDataUrl: adminState.draftUpiQr || "",
       heroBanner: {
         title: document.getElementById("set-hero-title").value.trim(),
         subtitle: document.getElementById("set-hero-subtitle").value.trim(),
@@ -1079,6 +1217,7 @@ function bindAdminEvents() {
         document.getElementById("lec-url").value = l.youtubeUrl || "";
         document.getElementById("lec-pdf-url").value = l.pdfUrl || "";
         document.getElementById("lec-pdf-title").value = l.pdfTitle || "";
+        document.getElementById("lec-free-demo").checked = Boolean(l.isFreeDemo);
         const thumb = getYouTubeThumbnail(l.youtubeUrl);
         if (thumb) { document.getElementById("lec-thumb-img").src = thumb; document.getElementById("lec-thumb-preview").classList.remove("hidden"); }
         document.getElementById("lec-form-heading").innerHTML = `<i class="fa-solid fa-pen" style="color:var(--brand-gold);"></i> Edit Lecture`;
@@ -1098,6 +1237,7 @@ function bindAdminEvents() {
         populateSubjectSelect("note-subject", n.batchId, n.subject);
         document.getElementById("note-title").value = n.title || "";
         document.getElementById("note-url").value = n.driveUrl || "";
+        document.getElementById("note-free-demo").checked = Boolean(n.isFreeDemo);
         document.getElementById("note-form-heading").innerHTML = `<i class="fa-solid fa-pen" style="color:var(--brand-gold);"></i> Edit PDF Note`;
         document.getElementById("note-submit-btn").innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Update PDF Note`;
         document.getElementById("cancel-note-edit-btn").classList.remove("hidden");
@@ -1132,6 +1272,9 @@ function bindAdminEvents() {
         document.getElementById("batch-tagline").value = b.tagline || "";
         document.getElementById("batch-color").value = b.bannerColor || "theme-blue";
         document.getElementById("batch-subjects").value = (b.subjects || DEFAULT_SUBJECTS).join(", ");
+        document.getElementById("batch-is-paid").value = String(Boolean(b.isPaid));
+        document.getElementById("batch-price").value = String(Number(b.price || 0));
+        document.getElementById("batch-mrp").value = String(Number(b.mrp || 0));
         document.getElementById("cancel-batch-edit-btn").classList.remove("hidden");
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
@@ -1194,6 +1337,75 @@ function bindAdminEvents() {
         `Set a new password for ${resetPwBtn.getAttribute("data-reset-pw-name")} (+91 ${resetPwBtn.getAttribute("data-reset-pw-phone")}).`;
       document.getElementById("reset-pw-input").value = "";
       document.getElementById("admin-reset-pw-modal").classList.add("open");
+      return;
+    }
+
+    const approvePay = e.target.closest("[data-approve-pay]");
+    if (approvePay) {
+      const reqId = approvePay.getAttribute("data-approve-pay");
+      const phone = approvePay.getAttribute("data-pay-phone");
+      const batchId = approvePay.getAttribute("data-pay-batch");
+      try {
+        await updateDoc(doc(db, "students", phone), { purchasedBatches: arrayUnion(batchId) });
+        await updateDoc(doc(db, "paymentRequests", reqId), { status: "approved", updatedAt: serverTimestamp() });
+        showToast("Payment approved & batch unlocked for student!", "success");
+      } catch (err) {
+        showToast(`Approval failed: ${err.message}`, "error");
+      }
+      return;
+    }
+
+    const rejectPay = e.target.closest("[data-reject-pay]");
+    if (rejectPay) {
+      const reqId = rejectPay.getAttribute("data-reject-pay");
+      try {
+        await updateDoc(doc(db, "paymentRequests", reqId), { status: "rejected", updatedAt: serverTimestamp() });
+        showToast("Payment request rejected.", "info");
+      } catch (err) {
+        showToast(`Reject failed: ${err.message}`, "error");
+      }
+      return;
+    }
+
+    const copyUtr = e.target.closest("[data-copy-utr]");
+    if (copyUtr) {
+      if (await copyTextSafe(copyUtr.getAttribute("data-copy-utr"))) showToast("UTR copied!", "success");
+      return;
+    }
+
+    const viewSs = e.target.closest("[data-view-ss]");
+    if (viewSs) {
+      const p = adminState.payments.find((x) => x.id === viewSs.getAttribute("data-view-ss"));
+      if (p?.screenshotUrl) {
+        document.getElementById("admin-screenshot-img").src = p.screenshotUrl;
+        document.getElementById("admin-screenshot-modal").classList.add("open");
+      }
+      return;
+    }
+
+    const manageBatchesBtn = e.target.closest("[data-manage-batches-phone]");
+    if (manageBatchesBtn) {
+      const phone = manageBatchesBtn.getAttribute("data-manage-batches-phone");
+      const name = manageBatchesBtn.getAttribute("data-manage-batches-name");
+      const stu = adminState.students.find((x) => x.phone === phone);
+      const owned = Array.isArray(stu?.purchasedBatches) ? stu.purchasedBatches : [];
+      document.getElementById("manage-batches-phone").value = phone;
+      document.getElementById("manage-batches-student-label").textContent = `Manage unlocked batches for ${name} (+91 ${phone}):`;
+      document.getElementById("manage-batches-checkboxes").innerHTML = adminState.batches.length
+        ? adminState.batches
+            .map(
+              (b) => `
+            <label class="batch-check-item">
+              <div>
+                <div class="lecture-title" style="margin:0; font-size:0.86rem;">${escapeHtml(b.name)}</div>
+                <div class="notice-date">${b.isPaid ? `Paid • ₹${Number(b.price || 0)}` : "Free Batch"}</div>
+              </div>
+              <input type="checkbox" value="${escapeHtml(b.id)}" ${owned.includes(b.id) ? "checked" : ""} style="width:20px; height:20px; accent-color:var(--brand-blue);" />
+            </label>`
+            )
+            .join("")
+        : `<p class="empty-state-sub">No batches created yet.</p>`;
+      document.getElementById("admin-manage-batches-modal").classList.add("open");
       return;
     }
 

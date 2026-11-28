@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   setDoc,
+  addDoc,
   updateDoc,
   onSnapshot,
   serverTimestamp
@@ -23,7 +24,10 @@ import {
   escapeHtml,
   safeStorage,
   hashSecret,
-  verifySecret
+  verifySecret,
+  buildUpiDeepLink,
+  compressRectImageToDataUrl,
+  copyTextSafe
 } from "./utils.js";
 
 const STORAGE_PHONE_KEY = "expert_study_student_phone";
@@ -39,6 +43,9 @@ const state = {
     adminPasscode: "expert2026",
     autoApproveStudents: true,
     lockStudentBatch: false,
+    upiId: "",
+    upiName: "Expert Study",
+    upiQrDataUrl: "",
     heroBanner: {
       title: "Board Topper Batch 2026",
       subtitle: "Complete NCERT + PYQs + Weekly MCQ Tests",
@@ -50,6 +57,9 @@ const state = {
   lectures: [],
   notes: [],
   notices: [],
+  myPayments: [],
+  buyTargetBatchId: "",
+  draftPaymentScreenshot: "",
   selectedBatchId: "",
   selectedSubject: "All",
   batchContentTab: "lectures",
@@ -65,6 +75,7 @@ let unsubBatches = null;
 let unsubNotices = null;
 let unsubLectures = null;
 let unsubNotes = null;
+let unsubPayments = null;
 let carouselTimer = null;
 let currentSlide = 0;
 let deferredInstallPrompt = null;
@@ -192,6 +203,10 @@ window.addEventListener("popstate", () => {
   }
   if (document.getElementById("edit-profile-modal").classList.contains("open")) {
     closeEditProfileModal();
+    return;
+  }
+  if (document.getElementById("buy-batch-modal").classList.contains("open")) {
+    closeBuyBatchModal();
     return;
   }
   if (document.getElementById("secret-admin-modal").classList.contains("open")) {
@@ -458,6 +473,84 @@ function closeLiveClassModal() {
   }
 }
 
+// ==================== BATCH ACCESS & UPI PURCHASE MODAL ====================
+function hasBatchAccess(batchId) {
+  if (!batchId || batchId === "all") return true;
+  const batch = getBatchById(batchId);
+  if (!batch || batch.isPaid !== true) return true;
+  const purchased = Array.isArray(state.student?.purchasedBatches) ? state.student.purchasedBatches : [];
+  return purchased.includes(batchId);
+}
+
+function getLatestPaymentForBatch(batchId) {
+  const list = sortByCreatedDesc(state.myPayments.filter((p) => p.batchId === batchId));
+  return list[0] || null;
+}
+
+function openBuyBatchModal(batchId) {
+  const batch = getBatchById(batchId);
+  if (!batch) return showToast("Batch not found.", "error");
+  if (hasBatchAccess(batchId)) return showToast("You already have full access to this batch!", "success");
+
+  state.buyTargetBatchId = batchId;
+  state.draftPaymentScreenshot = "";
+  document.getElementById("submit-payment-form").reset();
+  document.getElementById("pay-ss-preview-wrap").classList.add("hidden");
+
+  const price = Number(batch.price || 0);
+  const mrp = Number(batch.mrp || 0);
+  document.getElementById("pay-batch-name").textContent = batch.name || "Paid Batch";
+  document.getElementById("pay-batch-price").textContent = `₹${price}`;
+  document.getElementById("pay-batch-mrp").textContent = mrp > price ? `₹${mrp}` : "";
+
+  const upiId = String(state.appConfig.upiId || "").trim();
+  const upiName = state.appConfig.upiName || state.appConfig.appName || "Expert Study";
+  const upiQrCustom = state.appConfig.upiQrDataUrl || "";
+  const hasUpi = Boolean(upiId || upiQrCustom);
+
+  document.getElementById("pay-upi-configured-box").classList.toggle("hidden", !hasUpi);
+  document.getElementById("pay-upi-missing-box").classList.toggle("hidden", hasUpi);
+
+  if (hasUpi) {
+    const deepLink = upiId ? buildUpiDeepLink({ upiId, upiName, amount: price, note: batch.name }) : "";
+    const qrSrc = upiQrCustom || (deepLink ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(deepLink)}` : "");
+    document.getElementById("pay-qr-img").src = qrSrc;
+    const chip = document.getElementById("pay-upi-id-chip");
+    const appLink = document.getElementById("pay-upi-app-link");
+    if (upiId) {
+      document.getElementById("pay-upi-id-text").textContent = upiId;
+      chip.classList.remove("hidden");
+      appLink.href = deepLink;
+      appLink.classList.remove("hidden");
+    } else {
+      chip.classList.add("hidden");
+      appLink.classList.add("hidden");
+    }
+  }
+
+  const latest = getLatestPaymentForBatch(batchId);
+  const histBox = document.getElementById("pay-history-box");
+  if (latest) {
+    const cls = latest.status === "approved" ? "pill-success" : latest.status === "rejected" ? "pill-danger" : "pill-gold";
+    histBox.innerHTML = `
+      <div class="glass-card" style="padding:10px 12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div style="font-size:0.78rem;"><strong>Last Request:</strong> UTR ${escapeHtml(latest.utrNumber)}</div>
+        <span class="pill-badge ${cls}">${escapeHtml(latest.status)}</span>
+      </div>`;
+  } else {
+    histBox.innerHTML = "";
+  }
+
+  pushOverlayHistory();
+  document.getElementById("buy-batch-modal").classList.add("open");
+}
+
+function closeBuyBatchModal() {
+  document.getElementById("buy-batch-modal").classList.remove("open");
+  state.buyTargetBatchId = "";
+  state.draftPaymentScreenshot = "";
+}
+
 // ==================== BATCHES & CONFIG ====================
 function getBatchById(batchId) {
   return state.batches.find((b) => b.id === batchId) || null;
@@ -604,11 +697,15 @@ function renderNotices() {
 
 function createLectureCardHtml(lec) {
   const thumb = getYouTubeThumbnail(lec.youtubeUrl);
+  const unlocked = hasBatchAccess(lec.batchId) || lec.isFreeDemo === true;
+  const showDemoPill = lec.isFreeDemo === true && !hasBatchAccess(lec.batchId);
   return `
-    <article class="glass-card glass-card-interactive lecture-card" data-lecture-id="${escapeHtml(lec.id)}">
+    <article class="glass-card glass-card-interactive lecture-card ${unlocked ? "" : "card-locked"}" data-lecture-id="${escapeHtml(lec.id)}">
       <div class="lecture-thumb">
         ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />` : ""}
-        <div class="play-overlay"><i class="fa-solid fa-play"></i></div>
+        ${unlocked
+          ? `<div class="play-overlay"><i class="fa-solid fa-play"></i></div>`
+          : `<div class="lock-overlay"><i class="fa-solid fa-lock"></i></div>`}
         ${lec.duration ? `<span class="duration-tag">${escapeHtml(lec.duration)}</span>` : ""}
       </div>
       <div class="lecture-info">
@@ -616,7 +713,9 @@ function createLectureCardHtml(lec) {
         <div class="lecture-meta">
           <span class="pill-badge pill-blue" style="padding:2px 8px; font-size:0.68rem;">${escapeHtml(lec.subject || "Class")}</span>
           <span><i class="fa-solid fa-chalkboard-user"></i> ${escapeHtml(lec.teacher || "Faculty")}</span>
-          ${lec.pdfUrl ? `<span class="pill-badge pill-gold" style="padding:2px 7px; font-size:0.65rem;"><i class="fa-solid fa-file-pdf"></i> PDF</span>` : ""}
+          ${showDemoPill ? `<span class="pill-badge pill-success" style="padding:2px 7px; font-size:0.65rem;">FREE DEMO</span>` : ""}
+          ${!unlocked ? `<span class="pill-badge pill-gold" style="padding:2px 7px; font-size:0.65rem;"><i class="fa-solid fa-lock"></i> Locked</span>` : ""}
+          ${unlocked && lec.pdfUrl ? `<span class="pill-badge pill-gold" style="padding:2px 7px; font-size:0.65rem;"><i class="fa-solid fa-file-pdf"></i> PDF</span>` : ""}
         </div>
       </div>
     </article>`;
@@ -624,33 +723,40 @@ function createLectureCardHtml(lec) {
 
 function createLectureSlideHtml(lec) {
   const thumb = getYouTubeThumbnail(lec.youtubeUrl);
+  const unlocked = hasBatchAccess(lec.batchId) || lec.isFreeDemo === true;
   return `
-    <article class="glass-card glass-card-interactive lecture-slide-card" data-lecture-id="${escapeHtml(lec.id)}">
+    <article class="glass-card glass-card-interactive lecture-slide-card ${unlocked ? "" : "card-locked"}" data-lecture-id="${escapeHtml(lec.id)}">
       <div class="lecture-slide-thumb">
         ${thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />` : ""}
-        <div class="play-overlay" style="top:50%; left:50%; transform:translate(-50%,-50%);"><i class="fa-solid fa-play"></i></div>
+        ${unlocked
+          ? `<div class="play-overlay" style="top:50%; left:50%; transform:translate(-50%,-50%);"><i class="fa-solid fa-play"></i></div>`
+          : `<div class="lock-overlay"><i class="fa-solid fa-lock"></i></div>`}
         ${lec.duration ? `<span class="duration-tag">${escapeHtml(lec.duration)}</span>` : ""}
       </div>
       <div>
         <span class="pill-badge pill-blue" style="padding:2px 8px; font-size:0.68rem; margin-bottom:5px;">${escapeHtml(lec.subject || "Class")}</span>
         <h4 class="lecture-title" style="margin-bottom:2px;">${escapeHtml(lec.title)}</h4>
-        <div class="lecture-meta"><span>${escapeHtml(lec.teacher || "Faculty")}</span></div>
+        <div class="lecture-meta"><span>${escapeHtml(lec.teacher || "Faculty")}</span>${!unlocked ? `<span>• Locked</span>` : ""}</div>
       </div>
     </article>`;
 }
 
 function createNoteCardHtml(note) {
+  const unlocked = hasBatchAccess(note.batchId) || note.isFreeDemo === true;
+  const showDemoPill = note.isFreeDemo === true && !hasBatchAccess(note.batchId);
   return `
-    <article class="glass-card glass-card-interactive note-card" data-note-id="${escapeHtml(note.id)}">
-      <div class="icon-badge icon-rose"><i class="fa-solid fa-file-pdf"></i></div>
+    <article class="glass-card glass-card-interactive note-card ${unlocked ? "" : "card-locked"}" data-note-id="${escapeHtml(note.id)}">
+      <div class="icon-badge ${unlocked ? "icon-rose" : "icon-gold"}"><i class="fa-solid ${unlocked ? "fa-file-pdf" : "fa-lock"}"></i></div>
       <div class="note-info">
         <h4 class="lecture-title">${escapeHtml(note.title)}</h4>
         <div class="lecture-meta">
           <span class="pill-badge pill-gold" style="padding:2px 8px; font-size:0.68rem;">${escapeHtml(note.subject || "Notes")}</span>
-          <span>${escapeHtml(formatDate(note.createdAt))}</span>
+          ${showDemoPill ? `<span class="pill-badge pill-success" style="padding:2px 7px; font-size:0.65rem;">FREE DEMO</span>` : `<span>${escapeHtml(formatDate(note.createdAt))}</span>`}
         </div>
       </div>
-      <button type="button" class="btn btn-glass btn-xs"><i class="fa-solid fa-eye"></i> Open</button>
+      <button type="button" class="btn ${unlocked ? "btn-glass" : "btn-gold"} btn-xs">
+        <i class="fa-solid ${unlocked ? "fa-eye" : "fa-lock"}"></i> ${unlocked ? "Open" : "Buy"}
+      </button>
     </article>`;
 }
 
@@ -698,6 +804,27 @@ function renderBatchView() {
   document.getElementById("batch-current-name").textContent = batch.name || "My Batch";
   document.getElementById("batch-current-tagline").textContent = batch.tagline || "Learn • Practice • Excel";
   document.getElementById("batch-class-pill").innerHTML = `<i class="fa-solid fa-bookmark"></i> ${escapeHtml(batch.className || "Active")}`;
+
+  const accessBar = document.getElementById("batch-access-bar");
+  if (effectiveBatch.isPaid === true) {
+    if (hasBatchAccess(effectiveBatch.id)) {
+      accessBar.innerHTML = `<span class="pill-badge" style="background:rgba(16,185,129,0.25); color:#D1FAE5; border:1px solid rgba(167,243,208,0.45);"><i class="fa-solid fa-circle-check"></i> Purchased • Full Access</span>`;
+    } else {
+      const latestPay = getLatestPaymentForBatch(effectiveBatch.id);
+      const price = Number(effectiveBatch.price || 0);
+      const mrp = Number(effectiveBatch.mrp || 0);
+      accessBar.innerHTML = `
+        <div class="price-row">
+          <span class="price-current">₹${price}</span>
+          ${mrp > price ? `<span class="price-mrp">₹${mrp}</span>` : ""}
+          ${latestPay && latestPay.status === "pending"
+            ? `<span class="pill-badge" style="background:rgba(245,158,11,0.28); color:#FEF3C7;"><i class="fa-solid fa-clock"></i> Verification Pending</span>`
+            : `<button type="button" class="btn btn-gold btn-xs" id="batch-buy-now-btn" data-buy-batch="${escapeHtml(effectiveBatch.id)}"><i class="fa-solid fa-crown"></i> Buy Batch — ₹${price}</button>`}
+        </div>`;
+    }
+  } else {
+    accessBar.innerHTML = `<span class="pill-badge" style="background:rgba(255,255,255,0.20); color:#FFFFFF;"><i class="fa-solid fa-unlock"></i> Free Batch</span>`;
+  }
 
   const subjects = ["All", ...(Array.isArray(batch.subjects) && batch.subjects.length ? batch.subjects : ["Maths", "Science", "Hindi", "English", "Social Science"])];
   if (!subjects.includes(state.selectedSubject)) state.selectedSubject = "All";
@@ -778,13 +905,20 @@ function subscribeStudentContent() {
     state.notes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderBatchView();
   });
+
+  if (unsubPayments) unsubPayments();
+  unsubPayments = onSnapshot(collection(db, "paymentRequests"), (snap) => {
+    const phone = state.student?.phone || "";
+    state.myPayments = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => p.studentPhone === phone);
+    renderBatchView();
+  });
 }
 
 function unsubscribeAllContent() {
-  [unsubStudent, unsubNotices, unsubLectures, unsubNotes].forEach((fn) => {
+  [unsubStudent, unsubNotices, unsubLectures, unsubNotes, unsubPayments].forEach((fn) => {
     if (typeof fn === "function") fn();
   });
-  unsubStudent = unsubNotices = unsubLectures = unsubNotes = null;
+  unsubStudent = unsubNotices = unsubLectures = unsubNotes = unsubPayments = null;
 }
 
 // ==================== AUTH & LIVE STATUS CHECK ====================
@@ -829,6 +963,8 @@ function enterStudentSession(phone) {
     showScreen("student-app-shell");
     renderStudentProfile();
     renderAppConfig();
+    renderRecentLectures();
+    renderBatchView();
     subscribeStudentContent();
     startCarousel();
 
@@ -1029,7 +1165,15 @@ function bindEvents() {
     document.getElementById("notices-section").scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
-  document.getElementById("join-live-btn").addEventListener("click", () => openLiveClassModal(state.appConfig.liveClass || {}));
+  document.getElementById("join-live-btn").addEventListener("click", () => {
+    const live = state.appConfig.liveClass || {};
+    if (live.batchId && live.batchId !== "all" && !hasBatchAccess(live.batchId)) {
+      showToast("Purchase this batch to join the live class!", "info");
+      openBuyBatchModal(live.batchId);
+      return;
+    }
+    openLiveClassModal(live);
+  });
 
   document.getElementById("batch-switcher-select").addEventListener("change", (e) => {
     state.selectedBatchId = e.target.value;
@@ -1065,13 +1209,25 @@ function bindEvents() {
     const lecCard = e.target.closest("[data-lecture-id]");
     if (lecCard) {
       const lec = state.lectures.find((l) => l.id === lecCard.getAttribute("data-lecture-id"));
-      if (lec) openVideoModal(lec);
+      if (!lec) return;
+      if (!hasBatchAccess(lec.batchId) && lec.isFreeDemo !== true) {
+        showToast("Buy this batch to unlock all lectures & notes!", "info");
+        openBuyBatchModal(lec.batchId);
+        return;
+      }
+      openVideoModal(lec);
       return;
     }
     const noteCard = e.target.closest("[data-note-id]");
     if (noteCard) {
       const note = state.notes.find((n) => n.id === noteCard.getAttribute("data-note-id"));
-      if (note) openPdfModal(note);
+      if (!note) return;
+      if (!hasBatchAccess(note.batchId) && note.isFreeDemo !== true) {
+        showToast("Buy this batch to unlock all PDF notes!", "info");
+        openBuyBatchModal(note.batchId);
+        return;
+      }
+      openPdfModal(note);
     }
   };
   document.getElementById("batch-content-list").addEventListener("click", onContentClick);
@@ -1098,6 +1254,64 @@ function bindEvents() {
     window.open(`https://wa.me/${rawNum}?text=${msg}`, "_blank", "noopener,noreferrer");
   });
 
+
+  // Buy Batch Button & Modal Events
+  document.getElementById("batch-access-bar").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-buy-batch]");
+    if (btn) openBuyBatchModal(btn.getAttribute("data-buy-batch"));
+  });
+  document.getElementById("close-buy-batch-modal").addEventListener("click", closeBuyBatchModal);
+  document.getElementById("buy-batch-modal").addEventListener("click", (e) => {
+    if (e.target.id === "buy-batch-modal") closeBuyBatchModal();
+  });
+  document.getElementById("pay-upi-id-chip").addEventListener("click", async () => {
+    const id = state.appConfig.upiId || "";
+    if (id && await copyTextSafe(id)) showToast("UPI ID copied!", "success");
+  });
+  document.getElementById("pay-screenshot-input").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressRectImageToDataUrl(file, 360, 0.72);
+      state.draftPaymentScreenshot = dataUrl;
+      document.getElementById("pay-ss-preview").src = dataUrl;
+      document.getElementById("pay-ss-preview-wrap").classList.remove("hidden");
+    } catch (err) {
+      showToast(err.message || "Could not process screenshot.", "error");
+    }
+  });
+  document.getElementById("submit-payment-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const utr = document.getElementById("pay-utr-input").value.trim();
+    const batch = getBatchById(state.buyTargetBatchId);
+    if (!batch || !state.student) return;
+    if (utr.length < 6) return showToast("Please enter a valid UTR / Transaction ID.", "error");
+    const btn = document.getElementById("pay-submit-btn");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Submitting...`;
+    try {
+      await addDoc(collection(db, "paymentRequests"), {
+        studentPhone: state.student.phone,
+        studentName: state.student.name,
+        batchId: batch.id,
+        batchName: batch.name,
+        amount: Number(batch.price || 0),
+        utrNumber: utr,
+        screenshotUrl: state.draftPaymentScreenshot || "",
+        status: "pending",
+        createdAt: serverTimestamp()
+      });
+      closeBuyBatchModal();
+      showToast("Payment submitted! Your teacher will approve & unlock your batch shortly.", "success");
+    } catch (err) {
+      showToast(`Submission failed: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = `<i class="fa-solid fa-check-circle"></i> Submit Payment for Approval`;
+    }
+  });
+
   document.getElementById("logout-btn").addEventListener("click", () => logoutStudent());
   document.getElementById("status-logout-btn").addEventListener("click", () => logoutStudent("Returned to login screen."));
 }
@@ -1113,7 +1327,9 @@ window.ExpertStudyApp = {
   closeLiveClassModal,
   updateProfileStats,
   showToast,
-  pushOverlayHistory
+  pushOverlayHistory,
+  hasBatchAccess,
+  openBuyBatchModal
 };
 
 function init() {

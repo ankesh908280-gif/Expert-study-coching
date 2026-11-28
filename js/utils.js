@@ -265,3 +265,80 @@ export function showToast(message, type = "info") {
     window.setTimeout(() => toast.remove(), 240);
   }, 3200);
 }
+
+/**
+ * Build standard UPI deep link (PhonePe / GPay / Paytm / BHIM compatible).
+ */
+export function buildUpiDeepLink({ upiId, upiName = "Expert Study", amount, note = "Batch Purchase" }) {
+  const pa = String(upiId || "").trim();
+  if (!pa) return "";
+  const params = new URLSearchParams({
+    pa,
+    pn: String(upiName || "Expert Study").trim(),
+    am: String(Number(amount || 0)),
+    cu: "INR",
+    tn: String(note || "Expert Study Batch").slice(0, 48)
+  });
+  return `upi://pay?${params.toString()}`;
+}
+
+/**
+ * Compress a rectangular image (such as UPI QR or payment screenshot) client-side
+ * preserving aspect ratio into a lightweight JPEG Data URL for Firestore (< 40KB).
+ */
+export function compressRectImageToDataUrl(file, maxDim = 360, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith("image/")) {
+      reject(new Error("Please select a valid image file."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image format."));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Copy text to clipboard with safe fallback.
+ */
+export async function copyTextSafe(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    return true;
+  } catch {
+    return false;
+  }
+}
